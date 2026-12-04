@@ -2,7 +2,7 @@
 //! reduction operators (`& | ^ ~& ~| ~^`) -- only logical `!` was
 //! supported before this. `r_nand` mirrors picorv32's own style directly
 //! (`~&mem_rdata_latched[1:0]`). See ictus_ir::Expr::BitwiseNot/
-//! ReduceAnd/ReduceOr/ReduceXor and ictus_kernel::eval_expr's arms for
+//! ReduceAnd/ReduceOr/ReduceXor and ictus_kernel::interpreter::eval_expr's arms for
 //! them.
 
 use ictus_kernel::Simulation;

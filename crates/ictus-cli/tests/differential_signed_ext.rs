@@ -1,6 +1,6 @@
 //! Differential test for `$signed(...)` sign-extending a narrower value
 //! into a wider assignment target. See ictus_ir::Expr::Signed's doc
-//! comment for the semantics and ictus_kernel::eval_expr's `Signed` arm
+//! comment for the semantics and ictus_kernel::interpreter::eval_expr's `Signed` arm
 //! for the actual bit manipulation. Values are deliberately chosen to
 //! include both sign-bit-clear (positive) and sign-bit-set (negative)
 //! cases -- a zero-extension bug would only show up on the latter.

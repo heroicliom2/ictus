@@ -2089,3 +2089,155 @@ Icarus). Restoring the old index-as-position behaviour fails the first
 check (`r[1]` is 0 in Ictus, 1 in Icarus). picorv32 in every
 configuration is unaffected, as expected -- it declares nothing but
 `[n:0]` vectors and `[0:n]` arrays.
+
+## D35 — The compiled engine: Cranelift code behind the same `Simulation`, the interpreter kept as its reference
+
+**Decision**: `ictus-kernel` has a second engine that translates the
+design into native machine code with Cranelift when a `Simulation` is
+created, and it is now the default (`Simulation::new`). The interpreter
+stays, selected with `Simulation::with_engine(module, Engine::Interpreted)`,
+as the reference the compiled engine is checked against. The IR and the
+frontend are unchanged: the IR was the interface between the frontend and
+the kernel, so every existing differential test became a test of the
+compiled engine without being edited.
+
+**Measured** (`ictus-cli/tests/engine_speed.rs`, release build): picorv32
+running its 37 base-ISA programs five times over, 244,630 cycles, driven
+from a memory modelled in Rust:
+
+| engine      | creating the simulation | cycles per second |
+|-------------|------------------------:|------------------:|
+| interpreted | 0.9 ms                  | 12,342            |
+| compiled    | 61 ms                   | 851,145           |
+
+69 times faster per cycle; generating picorv32's code takes 61 ms. Both
+engines run every program to its `..OK`.
+
+**How it works.** The design's state lives in three flat buffers of 64-bit
+words: one word per signal, every array's elements back to back, and a
+*pending slot* per non-blocking statement (written-this-edge flag, value,
+array index). Every signal's position in them is fixed before any code is
+generated and becomes a constant in the code, so reading a signal is one
+memory load at a fixed address -- where the interpreter, every time,
+inspects what kind of expression it has, follows pointers to its operands
+and recurses. The generated functions are one per group of logic: a
+*settle* function for all the continuous assignments and one per
+combinational block (together, one pass over the combinational logic),
+and per clocked process an *edge* function that runs its body and a
+*commit* function that applies its non-blocking writes. Rust still runs
+the fixpoint around the settle passes (D26), the name lookups, and the
+driving of inputs.
+
+**Why one fixed slot per non-blocking statement is exact.** The
+interpreter appends each non-blocking write to a list as it executes and
+applies the list in order afterwards. Applying fixed slots in *source*
+order gives the same result because the IR has no loops -- D33 unrolls
+every `for` -- so in one edge each statement runs at most once, and the
+ones that run do so in source order (an `if` runs one branch, never both,
+and never goes back). The list's order is therefore source order with the
+skipped statements left out, which is what committing the filled slots in
+source order produces. The argument depends on that property; a runtime
+loop in the IR would break it and need a different commit scheme. Order
+matters in practice, not just in principle: committing in reverse fails
+every one of the 37 programs.
+
+**One place the obvious instruction is wrong.** The machine's shift
+instructions take the shift amount modulo 64, so `x << 64` is `x`. Verilog
+shifts every bit out. Each shift, and a bit-select at a run-time index
+(also a shift), is followed by a select of 0 when the amount is 64 or
+more. A test that only used constant operands would not have shown this:
+Cranelift folds constant expressions while compiling, so the kernel's
+expression tests now run every operand both as a constant and as a live
+signal, and only the second exercises the instruction that is actually
+emitted.
+
+**Alternatives considered:**
+
+- *Retire the interpreter.* Rejected. D12's reason for building it first
+  still holds for keeping it: when the compiled engine disagrees with
+  Icarus, the interpreter says whether the fault is in code generation or
+  upstream of it, and it is short enough to check against the IR's doc
+  comments line by line, which generated machine code is not. The cost is
+  that a new IR variant is implemented twice; both implementations are
+  small, and `engines_agree.rs` checks one against the other.
+- *One function for the whole clock edge.* Rejected for now. The time
+  Cranelift spends assigning values to the CPU's registers grows faster
+  than the size of the function, and a function per process keeps every
+  piece small; the cost is a few more function calls per cycle.
+- *Keep pending writes in CPU registers rather than memory slots.*
+  Rejected: picorv32 has hundreds of non-blocking statements, and each
+  would be a value that has to survive from wherever its statement runs to
+  the commit at the end -- across every branch in between. Memory slots
+  are simple, and their cost is small next to the fixpoint's (below).
+- *Branch for `?:`, `&&` and `||`, as the interpreter evaluates them.*
+  Rejected: evaluating an expression never writes anything or fails (an
+  out-of-range index reads 0), so evaluating the arm that isn't used
+  changes nothing, and a single select instruction is usually cheaper
+  than a branch.
+- *Run both engines in lockstep inside every differential test.*
+  Rejected as a default: it would make the Icarus tests test a mode no
+  user runs. The lockstep comparison is its own test instead
+  (`engines_agree.rs`, below), where it can compare everything.
+
+**What is still slow, deliberately.** Combinational logic still settles to
+a fixpoint: every pass runs all of it, and a pass that changes nothing is
+needed to know it's done, so picorv32 does five or more full passes per
+cycle (around `tick`, and after every `set_all`). Ordering the logic so
+each part runs after everything it reads (a topological sort,
+docs/architecture.md) would make one pass enough for logic without loops.
+That is the next speed step, kept separate so this one changed how logic
+runs and not what order it runs in. The fixpoint here does already
+compare only what combinational logic can write, rather than the whole
+state, so an array written only on a clock edge -- a large memory, say --
+isn't copied on every pass.
+
+**Unsafe code, and the new kind of failure it allows.** Calling generated
+code is `unsafe` in Rust: the compiler can't check what it does. The
+argument that it's sound is that every address it uses is either a
+constant computed from the same `Module` and layout the buffers were
+sized from, or an array index that the generated code checks against the
+array's depth before using (an out-of-range index is replaced by 0 for
+the load, and the loaded value discarded). A bug in the code generator
+could still write outside the buffers -- corrupting memory rather than
+returning a wrong value, a failure the interpreter can't have. That is
+part of why the interpreter stays, and why `engines_agree.rs` compares
+every word of state.
+
+**Needs a 64-bit host Cranelift supports** (x86-64, ARM64, and others);
+creating a compiled simulation anywhere else panics and says to use
+`Engine::Interpreted`.
+
+**Licence.** Cranelift is Apache-2.0 with the LLVM exception, a permissive
+licence (glossary.md), compatible with this project's MIT OR Apache-2.0.
+
+**Build profile.** Dependencies are now built optimized in debug builds
+too (`[profile.dev.package."*"]` in the workspace `Cargo.toml`).
+Unoptimized, Cranelift took 0.5 s to generate picorv32's code instead of
+61 ms, and the ISA test creates a simulation for each of its 164 program
+runs: it took 53 s, nearly all of it generating code. With dependencies
+optimized it takes 15 s. Ictus's own crates stay unoptimized, so
+they still build quickly.
+
+**Verified:**
+
+- Every Icarus differential test now runs the compiled engine -- all
+  pass, including picorv32's ISA programs in all six configurations.
+- `ictus-cli/tests/engines_agree.rs` runs both engines side by side and
+  compares **every signal and every array element** after every input
+  change and every clock edge: on all 36 differential fixtures and the 38
+  frontend fixtures that lower (300 random cycles each), and on picorv32
+  with the M extension, compressed instructions, interrupts, the barrel
+  shifter and the trace port all enabled, fed 20,000 cycles of randomly
+  generated instructions, random load data and random interrupt and
+  coprocessor inputs (resetting after each trap, so it is executing most
+  of the time).
+- The kernel's own unit tests run on both engines, with new cases for an
+  out-of-range array index arriving at run time and for overlapping
+  partial writes in one edge.
+- Three deliberate breakages of the compiled engine, each caught:
+  not clearing a slot's flag after commit (all 37 ISA programs fail, and
+  two kernel tests); committing in reverse order (all 37, and the
+  overlapping-writes test); sign extension filling with zeros (all three
+  `engines_agree.rs` tests, each naming the first signal and cycle to
+  differ -- for picorv32, `decoded_imm_j` at cycle 67 -- and two kernel
+  tests).

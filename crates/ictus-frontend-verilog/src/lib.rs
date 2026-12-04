@@ -1478,7 +1478,7 @@ fn lower_constant_primary(
 /// are the only two forms that return `None` -- a real signal value, or an
 /// index that depends on one, simply isn't known until simulation runs.
 /// Every other `Expr` variant is handled, deliberately exhaustively (no
-/// wildcard arm): this mirrors `ictus_kernel::eval_expr`'s own logic
+/// wildcard arm): this mirrors `ictus_kernel::interpreter::eval_expr`'s own logic
 /// (duplicated rather than shared across the crate boundary -- constant
 /// folding is a frontend/elaboration-time concern, evaluation is the
 /// kernel's runtime concern; different phases, so some overlap is
@@ -1515,7 +1515,7 @@ fn try_const_fold(expr: &Expr) -> Option<u64> {
         Expr::Add(lhs, rhs) => Some(try_const_fold(lhs)?.wrapping_add(try_const_fold(rhs)?)),
         Expr::Sub(lhs, rhs) => Some(try_const_fold(lhs)?.wrapping_sub(try_const_fold(rhs)?)),
         Expr::Mul(lhs, rhs) => Some(try_const_fold(lhs)?.wrapping_mul(try_const_fold(rhs)?)),
-        // Same out-of-range-shift rules as `ictus_kernel::eval_expr`'s own
+        // Same out-of-range-shift rules as `ictus_kernel::interpreter::eval_expr`'s own
         // arms for these (64-or-more shifts everything out for a logical
         // shift; an arithmetic one clamps to 63, which already replicates
         // the sign bit everywhere).
@@ -3541,7 +3541,7 @@ fn lower_string_literal(
 /// addition, bitwise operators, and equality are bit-identical whether
 /// the operands are "meant" as signed or unsigned, as long as they're
 /// already extended to a common width, which `Expr::Signed`'s own
-/// evaluation (see `ictus_kernel::eval_expr`) guarantees. `-` and `*`
+/// evaluation (see `ictus_kernel::interpreter::eval_expr`) guarantees. `-` and `*`
 /// (added alongside this guard) are safe the same way: two's-complement
 /// subtraction and multiplication are *also* bit-identical regardless of
 /// declared signedness, as long as only the low bits of a wrapping result

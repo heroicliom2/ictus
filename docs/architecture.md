@@ -151,6 +151,18 @@ Verilator fast, and it's an explicit accuracy trade — exact sub-cycle
 delta-cycle timing fidelity is given up in exchange for throughput on
 synchronous RTL.
 
+**Where this stands** (decisions.md D35): the kernel generates native code
+for the design with Cranelift -- one function per group of logic (all
+continuous assignments; each combinational block; each clocked process's
+body and its commit of non-blocking writes) -- with every signal at a
+fixed position in a flat array of 64-bit words. Clocked logic runs once
+per edge as described above. Combinational logic is not yet evaluated in
+topological order: it is re-run until a whole pass changes nothing (a
+*fixpoint*, D26), which is correct in any order but costs several passes
+per cycle. Ordering it is the next speed step. The original tree-walking
+interpreter is kept alongside as the reference the compiled engine is
+checked against.
+
 A **separate, smaller classic event-driven kernel** runs alongside it,
 scoped to the non-synthesizable testbench layer only (`#delay` stimulus,
 asynchronous glue, `fork`/`join`), so timing-sensitive testbench code still

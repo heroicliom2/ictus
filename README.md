@@ -79,7 +79,8 @@ edge combine correctly — and the target index may itself reference a
 parameter/localparam), the operators
 `+ - * << >> >>> & | ^ == != < <= > >= && !`, decimal/hex/binary
 literals) parses, lowers to `ictus-ir`, and runs
-correctly on a tree-walking interpreter — checked with cycle-for-cycle
+correctly — first on a tree-walking interpreter, now as compiled native
+code (below) — checked with cycle-for-cycle
 differential tests against Icarus Verilog, including an ongoing real
 attempt at lowering the actual phase 0 picorv32 benchmark design (not
 just hand-written fixtures), which is how most of the gaps just closed
@@ -188,15 +189,26 @@ rather than silently treated as unsigned: handling it properly needs
 Ictus to know which numbers in the source are signed (in Verilog a plain
 `1` is), which it doesn't yet.
 
-Next: nothing left in the supported language blocks picorv32, so the
-recommended next step is Cranelift JIT codegen — the speed half of this
-phase — with signed values as the next language feature after it.
+**The kernel now compiles the design to native machine code** with
+Cranelift when a simulation starts, instead of interpreting it every
+cycle. On picorv32 running its instruction tests that is 851,000 cycles
+per second against the interpreter's 12,300 — 69 times faster — after
+61 ms spent generating the code. Nothing about the language support
+changed, so every differential test above now checks the compiled engine
+against Icarus. The interpreter is kept as a reference, and a new test
+runs the two side by side comparing every signal and memory word, every
+cycle — on every test design with random inputs, and on picorv32
+executing a stream of randomly generated instructions.
+
+Next: evaluating combinational logic in dependency order (it is currently
+re-run until it stops changing, several passes per cycle — the largest
+remaining speed cost), and signed values as the next language feature.
 
 ## Workspace layout
 
 - `crates/ictus-ir` — shared IR consumed by every frontend and the kernel.
 - `crates/ictus-frontend-verilog` — Verilog parsing (`sv-parser`) → IR lowering.
-- `crates/ictus-kernel` — the cycle-based execution engine.
+- `crates/ictus-kernel` — the cycle-based execution engine: compiled (Cranelift) by default, with the original interpreter kept as its reference.
 - `crates/ictus-cli` — the `ictus` binary.
 
 ## Building

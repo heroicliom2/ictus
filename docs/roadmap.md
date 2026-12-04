@@ -29,11 +29,14 @@ Verilog RTL subset → `ictus-ir` → single-threaded cycle-based engine
 at startup, in-process, rather than writing out C++ and invoking a
 separate compiler — see glossary.md) → VCD or basic FST output.
 
-**Status**: in progress. A tree-walking interpreter (not yet Cranelift --
-see decisions.md D12 for why that's the correct order) proves the
-frontend → IR → execution pipeline correct on small hand-written designs,
-checked both by direct assertions on the lowered IR and by cycle-for-cycle
-differential matches against Icarus Verilog:
+**Status**: in progress. The kernel compiles the design to native code
+with Cranelift (decisions.md D35) -- 69 times faster per cycle than the
+tree-walking interpreter that came first and is kept as its reference
+(D12 for why that order). The list below is how the frontend → IR →
+execution pipeline was proven correct, increment by increment, on the
+interpreter -- checked both by direct assertions on the lowered IR and by
+cycle-for-cycle differential matches against Icarus Verilog -- and every
+one of those differential tests now runs the compiled engine:
 
 - `counter.v` (ports, an `if`/`else`-guarded `always @(posedge clk)`
   block, non-blocking assignment, `+`/`!`) --
@@ -1242,28 +1245,44 @@ Verified against Icarus (`ictus-cli/tests/differential_range.rs`, every
 select form through offset and ascending ranges, an offset port and an
 offset array), with restoring the old behaviour failing the first check.
 
-**Next: a strategic choice rather than a gap.** Nothing left in the
-language subset blocks picorv32: it runs its base, compressed and full
-M-extension test programs in six configurations, matching Icarus on
-every port, every cycle, and on the register file. Two directions are
-ready:
+**Compiled engine (Cranelift).** The kernel now translates the design
+into native machine code when a simulation is created, and runs that
+instead of walking the IR every cycle (decisions.md D35). On picorv32
+running its base-ISA programs, release build: **851,000 cycles per
+second, against the interpreter's 12,300 -- 69 times faster** -- after
+61 ms spent generating the code. The IR and frontend didn't change, so
+every differential test above now checks the compiled engine against
+Icarus, unedited. The interpreter stays as the reference
+(`Engine::Interpreted`), and a new test, `ictus-cli/tests/engines_agree.rs`,
+runs both engines side by side comparing every signal and array element
+after every input change and clock edge -- on every fixture design with
+random inputs, and on picorv32 executing 20,000 cycles of randomly
+generated instructions with most of its options on. Three deliberate
+breakages of the code generator were each caught, by the ISA programs, by
+that test, or both.
 
-- **Cranelift codegen** -- phase 1's actual goal, and pillar 1 (D11).
-  D12 deferred it until there was a correctness baseline with a real
-  design behind it; that has been true for several increments now, and
-  every differential test in the suite would become a test of the
-  compiled kernel for free, since the IR is the interface between them
-  and recent increments have needed no IR changes at all.
-- **Signedness** -- literal signedness (an unsized decimal is signed;
-  `'d5` and `8'd5` are not; `8'sd5` is) together with signed
+The speed is measured by `ictus-cli/tests/engine_speed.rs`, an ignored
+test run by hand in release mode; it drives picorv32 from a Rust memory
+model rather than replaying an Icarus trace, so it times Ictus alone.
+
+**Next.** Two directions, both ready:
+
+- **Settle in dependency order** (speed). Combinational logic still
+  settles to a fixpoint, which runs all of it five or more times per
+  picorv32 cycle. Sorting it so each part runs after what it reads
+  (docs/architecture.md, Kernel) makes one pass enough when there's no
+  loop, and is likely the single largest speed gain left in the
+  single-threaded kernel. It also removes the before/after copy each
+  pass needs.
+- **Signedness** (language) -- literal signedness (an unsized decimal is
+  signed; `'d5` and `8'd5` are not; `8'sd5` is) together with signed
   declarations. It would lift both D31's mixed-signedness rejection and
-  this entry's `signed` rejection, and it's the most common thing
-  ordinary RTL outside picorv32 would hit.
+  D34's `signed` rejection, and it's the most common thing ordinary RTL
+  outside picorv32 would hit.
 
-The recommendation is Cranelift: it's the phase's goal, it's the work the
-correctness baseline was built to support, and the language subset is
-now broad enough that further breadth has diminishing returns for the
-benchmark design. Signedness is the clear next language item after it.
+A benchmark against Icarus and Verilator on the same workload belongs in
+the phase 0 harness as well, so the speed claim is relative to real tools
+and not just to Ictus's own interpreter.
 
 The supported language subset is still intentionally narrow:
 ANSI-style modules -- the first in the file is the top, and the rest can
@@ -1315,8 +1334,7 @@ picorv32.v lowers within this subset, and it runs picorv32's complete
 base-ISA test suite -- in four configurations, including compressed
 instructions -- plus the whole M extension through its instantiated
 divider and either of its multipliers, with every traced port and the final
-register file matching Icarus; Cranelift codegen is the recommended next
-step.
+register file matching Icarus -- on the compiled engine.
 
 
 **Acceptance**: benchmark suite from phase 0 runs correctly (differential

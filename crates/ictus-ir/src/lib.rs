@@ -273,7 +273,7 @@ pub enum Expr {
     /// zero-extension every other expression gets when written to a wider
     /// target, the kernel replicates `inner`'s own most-significant bit
     /// (its sign bit) up through the extra bits, i.e. real two's-complement
-    /// sign extension. See `ictus_kernel::eval_expr`'s `Signed` arm for
+    /// sign extension. See `ictus_kernel::interpreter::eval_expr`'s `Signed` arm for
     /// the actual bit manipulation, and this field's frontend counterpart
     /// (`ictus_frontend_verilog::lower_primary`'s `$signed` handling, via
     /// `lower_system_function_call`) for how `width` gets computed. v1

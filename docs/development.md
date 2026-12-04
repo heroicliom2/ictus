@@ -38,7 +38,7 @@ wsl.exe -d Ubuntu -- bash -lc 'cd /mnt/c/Users/Musa/Desktop/Ictus && cargo build
 - `crates/ictus-ir` — shared IR consumed by every frontend and the kernel.
 - `crates/ictus-frontend-verilog` — Verilog parsing (`sv-parser`) → IR
   lowering.
-- `crates/ictus-kernel` — the cycle-based execution engine.
+- `crates/ictus-kernel` — the cycle-based execution engine: compiled (Cranelift) by default, with the original interpreter kept as its reference.
 - `crates/ictus-cli` — the `ictus` binary.
 
 `Cargo.lock` (a file listing the exact version of every dependency used,

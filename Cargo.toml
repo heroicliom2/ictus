@@ -11,3 +11,12 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+
+# Dependencies are built optimized even in a debug build. Cranelift
+# (ictus-kernel's code generator) runs every time a test creates a
+# simulation, and sv-parser every time one lowers a design; unoptimized,
+# each is roughly ten times slower, and the picorv32 tests do both
+# hundreds of times. Ictus's own crates stay unoptimized, so they still
+# build quickly and debug normally. Costs a slower first build only.
+[profile.dev.package."*"]
+opt-level = 3

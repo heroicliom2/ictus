@@ -186,6 +186,56 @@ final output form — actual CPU machine instructions, in this project's
 case — from whatever representation it's been working with internally.
 "Fast codegen" means that step itself is quick to run.
 
+**Interpreter (tree-walking)** — a program that runs code by reading its
+description and carrying out each step directly, every time, instead of
+first translating it into machine instructions. Ictus's first engine works
+this way: for every signal update on every cycle it looks at the IR's
+expression tree, decides what kind of operation it is, fetches the
+operands by following pointers through the tree, and repeats. That
+inspecting and pointer-following is overhead the actual arithmetic
+doesn't need, which is why a compiled engine (JIT, above) running the same
+design is many times faster. The interpreter is kept anyway, as a
+reference: it's short and direct enough to check by reading, and it
+gives a second, independent answer to compare the compiled engine
+against (decisions.md D35).
+
+**Constant folding** — a compiler working out, while compiling, the value
+of any expression whose inputs are all constants, and putting the answer
+into the program instead of the calculation. `3 + 4` becomes `7`. A
+consequence worth knowing when testing a code generator: an expression
+built entirely from constants never reaches the machine instructions it
+would otherwise compile to, so a test that wants to exercise those
+instructions has to feed in at least one value that is only known when
+the program runs, such as a signal.
+
+**Fixpoint** — the state reached when applying the same step again
+changes nothing. Ictus settles combinational logic this way: re-run all
+of it until a whole pass leaves every signal as it was. It's correct
+whatever order the logic is written in, at the cost of running it more
+than once (at least one extra pass, just to confirm nothing changed);
+evaluating in topological order (below) gets the same answer in one pass
+when the logic has no loops.
+
+**Debug build / release build** — two ways Rust (and most compiled
+languages) can build the same program. A *debug* build skips the
+compiler's optimizations, so it compiles quickly and is easier to inspect
+in a debugger, but runs much slower -- often ten times or more. A
+*release* build optimizes fully: slower to compile, fast to run. Tests
+normally use debug builds; speed measurements must use release builds,
+or they measure mostly the missing optimization. Ictus builds its
+*dependencies* optimized even in debug builds (decisions.md D35), since
+they change rarely and some of them -- Cranelift, sv-parser -- run a lot
+during the tests.
+
+**Unsafe code (Rust)** — code inside an `unsafe { ... }` block, where Rust
+stops guaranteeing that memory is only accessed in valid ways and leaves
+that to the programmer. Most Rust code never needs it; calling machine
+code generated at run time does, because the compiler can't see what
+that code will do. Ictus's compiled engine has a small amount, with a
+written argument next to each use for why it's sound. A bug in unsafe
+code can corrupt memory instead of just producing a wrong value, which is
+a worse failure -- part of why it's kept small and heavily tested.
+
 **Backend** — in compiler terminology, the part of a toolchain responsible
 for the final translation into machine code (as opposed to the "frontend,"
 which parses source into an AST). Cranelift and LLVM (both explained
