@@ -148,11 +148,12 @@
 //! declarations (the keyword is currently ignored), declared ranges that
 //! don't end at bit 0, and compound assignment (`+=`).
 
+mod wide;
 mod width;
 
 use ictus_ir::{
-    Assign, CaseArm, CaseValue, ClockedProcess, CombProcess, Direction, Expr, Module, Signal,
-    SignalId, Stmt,
+    Assign, CaseArm, CaseValue, ClockedProcess, CombProcess, Direction, Expr, InitialProcess, Module,
+    Signal, SignalId, Stmt,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -275,8 +276,11 @@ pub fn lower_file_with_parameters(
     }
     let top = top.ok_or("no ANSI-style module declaration found")?;
 
-    let module = lower_module(top, &tree, &override_map, &library, &mut Vec::new())?;
+    let mut module = lower_module(top, &tree, &override_map, &library, &mut Vec::new())?;
     reject_multiple_clocks(&module)?;
+    // Last, on the whole flattened design: a signal wider than 64 bits
+    // becomes 64-bit chunks here, and nothing wider survives (wide.rs).
+    wide::split_wide_signals(&mut module)?;
     Ok(module)
 }
 
@@ -425,6 +429,23 @@ fn lower_module<'a>(
         }
     }
 
+    // `initial` blocks, in source order. They used to be skipped without a
+    // word, so a register given a power-on value this way (wbuart32's
+    // `initial r_setup = INITIAL_SETUP;`) silently started at 0. The body
+    // lowers like any other process's, so a statement form v1 can't run --
+    // a delay, `$display`, an event wait -- is an error here, not dropped.
+    let mut initial_processes = Vec::new();
+    for node in module_node.into_iter() {
+        if let RefNode::InitialConstruct(initial) = node {
+            if elab.excludes(initial) {
+                continue;
+            }
+            let body = lower_statement_or_null(&initial.nodes.1, tree, &ctx)
+                .map_err(|e| format!("initial block: {e}"))?;
+            initial_processes.push(InitialProcess { body });
+        }
+    }
+
     // Continuous assignments come in two spellings -- a standalone
     // `assign mem_xfer = ...;` and a net declaration carrying an
     // initializer, `wire mem_done = ...;`, which IEEE 1800 defines as
@@ -466,6 +487,7 @@ fn lower_module<'a>(
     module.clocked_processes = clocked_processes;
     module.comb_processes = comb_processes;
     module.assigns = assigns;
+    module.initial_processes = initial_processes;
     for instance in instances {
         flatten_instance(&mut module, instance)?;
     }
@@ -786,6 +808,12 @@ fn flatten_instance(parent: &mut Module, instance: PendingInstance) -> Result<()
             stmt.remap_signals(&map);
         }
         parent.comb_processes.push(process);
+    }
+    for mut process in child.initial_processes {
+        for stmt in &mut process.body {
+            stmt.remap_signals(&map);
+        }
+        parent.initial_processes.push(process);
     }
     for mut assign in child.assigns {
         assign.target = map(assign.target);
@@ -1213,10 +1241,17 @@ fn resolve_param_assignments(
             }
             range.width()
         }
-        // No explicit range (`localparam integer regindex_bits = ...;`,
-        // or a bare `parameter X = ...;`) -- 32 bits either way: Verilog's
-        // default `integer`/untyped-parameter width.
-        None => 32,
+        // No explicit range. A typed one (`localparam integer
+        // regindex_bits = ...;`) is 32 bits, `integer`'s width. A bare
+        // `parameter X = ...;` has no width of its own: IEEE 1364-2005
+        // 12.2 gives it the width of its final value, so `localparam OP =
+        // 7'h13;` is 7 bits. (It used to be 32 here, which put 25 extra
+        // zero bits into `{..., OP}` -- SERV's compdec.) 0 stands for "not
+        // known until the value is", below.
+        None => match data_type {
+            sv_parser::DataTypeOrImplicit::DataType(_) => 32,
+            sv_parser::DataTypeOrImplicit::ImplicitDataType(_) => 0,
+        },
     };
 
     for assignment in assignments.nodes.0.contents() {
@@ -1245,8 +1280,12 @@ fn resolve_param_assignments(
             }
         };
 
-        let value = match overridden {
+        let (value, width) = match overridden {
+            // An override is a plain number -- an unsized decimal, as far
+            // as Verilog is concerned -- so an unranged parameter it lands
+            // on takes that literal's 32 bits.
             Some(value) => {
+                let width = if width == 0 { 32 } else { width };
                 if width < 64 && value >> width != 0 {
                     return Err(format!(
                         "override {name}={value} does not fit the parameter's {width}-bit \
@@ -1255,7 +1294,7 @@ fn resolve_param_assignments(
                 }
                 // The default isn't evaluated at all when overridden, as in
                 // Verilog: it would be computed only to be thrown away.
-                value
+                (value, width)
             }
             None => {
                 let Some((_, default)) = &assignment.nodes.2 else {
@@ -1264,8 +1303,16 @@ fn resolve_param_assignments(
                          one"
                     ));
                 };
-                lower_constant_param_expression(default, tree, parameters)
-                    .map_err(|e| format!("parameter '{name}' default: {e}"))?
+                let (value, value_width) =
+                    lower_constant_param_expression(default, tree, parameters)
+                        .map_err(|e| format!("parameter '{name}' default: {e}"))?;
+                let width = if width == 0 { value_width } else { width };
+                let value = if width < 64 {
+                    value & ((1u64 << width) - 1)
+                } else {
+                    value
+                };
+                (value, width)
             }
         };
 
@@ -1292,7 +1339,7 @@ fn lower_constant_param_expression(
     expr: &sv_parser::ConstantParamExpression,
     tree: &SyntaxTree,
     parameters: &HashMap<String, (u64, u32)>,
-) -> Result<u64, String> {
+) -> Result<(u64, u32), String> {
     let sv_parser::ConstantParamExpression::ConstantMintypmaxExpression(mtm) = expr else {
         return Err("parameter/localparam default must be a constant expression in v1".to_string());
     };
@@ -1306,7 +1353,9 @@ fn lower_constant_param_expression(
             )
         }
     };
-    try_const_fold(&expr).ok_or_else(|| "does not reduce to a compile-time constant".to_string())
+    let value = try_const_fold(&expr)
+        .ok_or_else(|| "does not reduce to a compile-time constant".to_string())?;
+    Ok((value, constant_expr_width(&expr)?))
 }
 
 /// Lowers Verilog's *constant*-expression grammar (`ConstantExpression`)
@@ -1613,6 +1662,22 @@ fn constant_expr_width(expr: &Expr) -> Result<u32, String> {
         | Expr::Add(lhs, rhs)
         | Expr::Sub(lhs, rhs)
         | Expr::Mul(lhs, rhs) => Ok(constant_expr_width(lhs)?.max(constant_expr_width(rhs)?)),
+        Expr::BitwiseNot(_, width) | Expr::Signed(_, width) => Ok(*width),
+        Expr::Shl(lhs, _) | Expr::Shr(lhs, _) | Expr::AShr(lhs, _) => constant_expr_width(lhs),
+        Expr::Select { msb, lsb, .. } => Ok(msb - lsb + 1),
+        Expr::Not(_)
+        | Expr::ReduceAnd(..)
+        | Expr::ReduceOr(..)
+        | Expr::ReduceXor(..)
+        | Expr::Eq(..)
+        | Expr::Ne(..)
+        | Expr::Lt(..)
+        | Expr::Le(..)
+        | Expr::Gt(..)
+        | Expr::Ge(..)
+        | Expr::SignedLt(..)
+        | Expr::LogicalAnd(..)
+        | Expr::LogicalOr(..) => Ok(1),
         other => Err(format!(
             "concatenation operand's width can't be determined in a constant expression in v1: \
              {other:?}"

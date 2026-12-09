@@ -299,6 +299,32 @@ impl<'m> Compiled<'m> {
         (index < depth).then(|| self.arrays[offset + index])
     }
 
+    /// Runs the `initial` blocks, through the interpreter's own code (see
+    /// `interpreter::run_initial` for why): the flat array buffer is
+    /// unpacked into the interpreter's one-`Vec`-per-signal shape for the
+    /// call and packed back afterwards. This happens once per simulation.
+    pub(crate) fn run_initial(&mut self) {
+        if self.module.initial_processes.is_empty() {
+            return;
+        }
+        let mut arrays: Vec<Vec<u64>> = self
+            .module
+            .signals
+            .iter()
+            .enumerate()
+            .map(|(id, signal)| match (self.layout.array_offsets[id], signal.depth) {
+                (Some(offset), Some(depth)) => self.arrays[offset..offset + depth as usize].to_vec(),
+                _ => Vec::new(),
+            })
+            .collect();
+        crate::interpreter::run_initial(self.module, &mut self.values, &mut arrays);
+        for (id, elements) in arrays.iter().enumerate() {
+            if let Some(offset) = self.layout.array_offsets[id] {
+                self.arrays[offset..offset + elements.len()].copy_from_slice(elements);
+            }
+        }
+    }
+
     /// Evaluates one rising edge on every clocked process: every process's
     /// body first, then every process's commit, in process order -- the
     /// interpreter's evaluate-everything-then-apply-the-queue, with the

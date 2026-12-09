@@ -323,9 +323,9 @@ fn run_icarus(
 // ZipCPU's wbuart32 (GPL-3.0): a UART with a programmable baud rate.
 // `i_setup` is {data bits, stop bits, parity enable, fixed parity, parity,
 // clocks per baud}; 16 clocks a baud, 8N1, keeps a frame to ~160 cycles.
-// `INITIAL_SETUP` is overridden to match, because the design loads it
-// through an `initial` block, which Ictus drops -- see
-// wbuart32_txuart_default_setup_matches_icarus_verilog.
+// `INITIAL_SETUP` is overridden to match, so a frame is short from the
+// first cycle; the design loads it through an `initial` block --
+// wbuart32_txuart_default_setup_matches_icarus_verilog runs the default.
 
 #[test]
 fn wbuart32_txuart_matches_icarus_verilog() {
@@ -347,12 +347,10 @@ fn wbuart32_txuart_matches_icarus_verilog() {
 
 /// The same, at txuart's default `INITIAL_SETUP` (868 clocks a baud).
 /// `r_setup` starts at that value through an `initial` block and is only
-/// reloaded from `i_setup` when the transmitter is idle; Ictus drops the
-/// `initial` block, so `r_setup` starts at 0 and the first `i_break`
-/// lasts 16 x 0 cycles instead of 16 x 868. The tests above pass
-/// `INITIAL_SETUP` equal to `i_setup` so they don't depend on it.
+/// reloaded from `i_setup` when the transmitter is idle. Ictus used to
+/// drop the `initial` block, so `r_setup` started at 0 and the first
+/// `i_break` lasted 16 x 0 cycles instead of 16 x 868 (decisions.md D36).
 #[test]
-#[ignore = "known Ictus bug: `initial` blocks are dropped without an error"]
 fn wbuart32_txuart_default_setup_matches_icarus_verilog() {
     run(DesignTest {
         name: "wbuart32-txuart-default",
@@ -468,7 +466,6 @@ fn wbuart32_ufifo_matches_icarus_verilog() {
 // sub-modules that lower on their own today.
 
 #[test]
-#[ignore = "known Ictus bug: an unranged localparam (`localparam OP = 7'h13;`) is 32 bits wide in a concatenation, not 7"]
 fn serv_compdec_matches_icarus_verilog() {
     run(DesignTest {
         name: "serv-compdec",
@@ -521,7 +518,6 @@ fn serv_aligner_matches_icarus_verilog() {
 // return stack, a register plus a wide shift register of DEPTH entries.
 
 #[test]
-#[ignore = "known Ictus bug: signals wider than 64 bits (here 288) are silently truncated"]
 fn j1a_stack2_matches_icarus_verilog() {
     run(DesignTest {
         name: "j1a-stack2",
@@ -534,7 +530,6 @@ fn j1a_stack2_matches_icarus_verilog() {
 }
 
 #[test]
-#[ignore = "known Ictus bug: signals wider than 64 bits (here 576) are silently truncated"]
 fn j1b_stack_matches_icarus_verilog() {
     run(DesignTest {
         name: "j1b-stack",

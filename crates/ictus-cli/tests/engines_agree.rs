@@ -97,8 +97,13 @@ impl<'m> Lockstep<'m> {
     /// Panics at the first signal or array element the engines disagree
     /// on, naming it.
     fn compare(&self, when: &str) {
-        for signal in &self.module.signals {
+        for (id, signal) in self.module.signals.iter().enumerate() {
             let name = signal.name.as_str();
+            // A signal wider than 64 bits was split; its chunks are
+            // ordinary signals, compared here like any other.
+            if self.module.wide_signals.iter().any(|w| w.id == id) {
+                continue;
+            }
             match signal.depth {
                 None => {
                     let (expected, got) = (self.reference.get(name), self.compiled.get(name));
