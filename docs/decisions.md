@@ -2294,3 +2294,66 @@ check, on both engines, an initial `<=` reading a value written after it,
 an unrolled loop filling an array, a continuous assign reading an
 initialised register before any edge, and unranged parameters of 7, 4, 1
 and 32 bits inside concatenations.
+
+## D37 — Signals wider than 64 bits: split into 64-bit chunks while lowering
+
+**Decision**: the frontend's last step (`ictus-frontend-verilog`'s
+`wide` module) splits every signal wider than 64 bits into ordinary
+signals of at most 64 bits -- *chunks*, lowest bits first, named by bit
+position (`tail[63:0]`, `tail[127:64]`, ...) -- and rewrites every read
+and write of it in terms of them. The IR records the split
+(`Module::wide_signals`), and `Simulation::get_wide`/`set_wide` read and
+drive such a signal a word at a time. Neither engine changed.
+
+**Why.** Both engines hold a value in one 64-bit word, and a wider signal
+used to be lowered as though it fit: J1's 288- and 576-bit stacks kept
+their low 64 bits and silently lost the rest. Splitting while lowering
+keeps the engines' one fast path -- every load and store still one word --
+and the two engines can't disagree about wide values, because neither has
+any. The alternative, multi-word values in the IR and in both engines
+(Cranelift included), is the general answer and would be needed for wide
+*arithmetic*; it is a much larger change, and nothing found so far needs
+it.
+
+**How.** A wide value is handled as a list of *pieces* -- `(expression,
+width)` slices, lowest first, each at most 64 bits. A signal is its
+chunks; a concatenation is its parts' pieces end to end; a part-select
+cuts pieces out of its base's; zero-extension appends zero literals.
+Where a whole chunk is needed (to write it, or to combine it with another)
+the pieces covering it are packed into one concatenation. Bitwise
+operators and `?:` then work chunk by chunk; `==`/`!=` combine per-chunk
+comparisons with `&&`/`||`; a reduction combines per-chunk reductions;
+a truth test asks whether any chunk is non-zero; a variable bit-select
+ORs each chunk's answer for `index - 64k` (out of range, and so 0, in
+every chunk but the right one). A write to a wide target becomes one
+write per chunk it touches, with a chunk-local range where it covers
+only part of one.
+
+**Not supported, each rejected with an error naming it:** arithmetic,
+shifts, ordering comparisons and `$signed` on wide operands; arithmetic
+evaluated *into* a wide context (`wide = a - b;` is a 100-bit subtraction,
+whose borrow fills the high bits); arrays of wide elements; a wide `case`
+selector; and a blocking assignment to a wide signal that reads that
+signal, since writing it a chunk at a time would let a later chunk read
+an earlier chunk's new value.
+
+**The safety net.** Whatever was or wasn't split, the pass ends by
+checking every expression in the design: none may be wider than 64 bits,
+read a split signal, or select a bit above 63. A form it doesn't know
+about is an error there, not another silent truncation.
+
+**One loose end found on the way:** a literal wider than 64 bits (a
+128-bit constant, or a string longer than eight characters such as
+picorv32's `dbg_ascii_state` names) is still one 64-bit word in the IR,
+so its bits above 63 read as 0. Only debug names reach that today.
+
+**Verified:** J1's `stack2` (288 bits) and `stack` (576 bits) match Icarus
+cycle for cycle (both had been `#[ignore]`d naming this bug). The new
+`wide_test.v` fixture (`differential_wide.rs`) runs 60 random cycles
+through every supported operator, with selects and partial writes across
+chunk boundaries in clocked, combinational and continuous logic, against
+Icarus on both engines; breaking either the chunk order in a packed
+concatenation or the per-chunk offset of a variable bit-select makes it
+fail. `engines_agree.rs` compares the chunks like any other signal, and
+`ictus-frontend-verilog/tests/wide.rs` checks the chunk naming and each
+rejection.

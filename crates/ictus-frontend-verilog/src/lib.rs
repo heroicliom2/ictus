@@ -148,6 +148,7 @@
 //! declarations (the keyword is currently ignored), declared ranges that
 //! don't end at bit 0, and compound assignment (`+=`).
 
+mod wide;
 mod width;
 
 use ictus_ir::{
@@ -275,8 +276,11 @@ pub fn lower_file_with_parameters(
     }
     let top = top.ok_or("no ANSI-style module declaration found")?;
 
-    let module = lower_module(top, &tree, &override_map, &library, &mut Vec::new())?;
+    let mut module = lower_module(top, &tree, &override_map, &library, &mut Vec::new())?;
     reject_multiple_clocks(&module)?;
+    // Last, on the whole flattened design: a signal wider than 64 bits
+    // becomes 64-bit chunks here, and nothing wider survives (wide.rs).
+    wide::split_wide_signals(&mut module)?;
     Ok(module)
 }
 

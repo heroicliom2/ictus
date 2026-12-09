@@ -468,6 +468,25 @@ pub struct InitialProcess {
     pub body: Vec<Stmt>,
 }
 
+/// A signal declared wider than 64 bits, as the frontend split it.
+///
+/// Every value in this IR fits one 64-bit word, so the frontend splits a
+/// wider signal into *chunks* -- ordinary signals of at most 64 bits, the
+/// lowest bits first, named `<name>[hi:lo]` by bit position -- and
+/// rewrites every read and write of it in terms of them (see
+/// `ictus-frontend-verilog`'s `wide` module). The declared signal keeps its
+/// entry in `Module::signals`, so ids stay stable, but nothing reads or
+/// writes it; this record is how a caller finds its value again.
+#[derive(Debug, Clone)]
+pub struct WideSignal {
+    pub name: String,
+    pub width: u32,
+    /// The declared signal's own (unused) id.
+    pub id: SignalId,
+    /// Bits `[64k+63 : 64k]` are `chunks[k]`; the last may be narrower.
+    pub chunks: Vec<SignalId>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Module {
     pub name: String,
@@ -476,6 +495,7 @@ pub struct Module {
     pub comb_processes: Vec<CombProcess>,
     pub assigns: Vec<Assign>,
     pub initial_processes: Vec<InitialProcess>,
+    pub wide_signals: Vec<WideSignal>,
 }
 
 impl Module {

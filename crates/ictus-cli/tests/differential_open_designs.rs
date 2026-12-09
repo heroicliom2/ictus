@@ -518,7 +518,6 @@ fn serv_aligner_matches_icarus_verilog() {
 // return stack, a register plus a wide shift register of DEPTH entries.
 
 #[test]
-#[ignore = "known Ictus bug: signals wider than 64 bits (here 288) are silently truncated"]
 fn j1a_stack2_matches_icarus_verilog() {
     run(DesignTest {
         name: "j1a-stack2",
@@ -531,7 +530,6 @@ fn j1a_stack2_matches_icarus_verilog() {
 }
 
 #[test]
-#[ignore = "known Ictus bug: signals wider than 64 bits (here 576) are silently truncated"]
 fn j1b_stack_matches_icarus_verilog() {
     run(DesignTest {
         name: "j1b-stack",

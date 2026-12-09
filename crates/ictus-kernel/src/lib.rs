@@ -158,10 +158,49 @@ impl<'m> Simulation<'m> {
     }
 
     fn id(&self, name: &str) -> SignalId {
+        if self.wide(name).is_some() {
+            panic!(
+                "signal '{name}' is wider than 64 bits; read and drive it with \
+                 `get_wide`/`set_wide`"
+            );
+        }
         *self
             .ids
             .get(name)
             .unwrap_or_else(|| panic!("unknown signal '{name}'"))
+    }
+
+    fn wide(&self, name: &str) -> Option<&'m ictus_ir::WideSignal> {
+        self.module.wide_signals.iter().find(|w| w.name == name)
+    }
+
+    fn wide_or_panic(&self, name: &str) -> &'m ictus_ir::WideSignal {
+        self.wide(name)
+            .unwrap_or_else(|| panic!("'{name}' is not a signal wider than 64 bits"))
+    }
+
+    /// Reads a signal wider than 64 bits (see `ictus_ir::WideSignal`), as
+    /// 64-bit words, lowest first.
+    pub fn get_wide(&self, name: &str) -> Vec<u64> {
+        let wide = self.wide_or_panic(name);
+        wide.chunks.iter().map(|&id| self.values()[id]).collect()
+    }
+
+    /// Drives a signal wider than 64 bits from 64-bit words, lowest first;
+    /// missing words are 0. Re-settles combinational logic, as `set` does.
+    pub fn set_wide(&mut self, name: &str, words: &[u64]) {
+        let wide = self.wide_or_panic(name);
+        assert!(
+            words.len() <= wide.chunks.len(),
+            "{} words given for the {}-bit signal '{name}'",
+            words.len(),
+            wide.width
+        );
+        for (k, &id) in wide.chunks.iter().enumerate() {
+            let width = self.module.signals[id].width;
+            self.values_mut()[id] = mask(words.get(k).copied().unwrap_or(0), width);
+        }
+        self.settle_combinational();
     }
 
     fn values(&self) -> &[u64] {
