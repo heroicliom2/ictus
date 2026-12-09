@@ -140,6 +140,12 @@ impl<'m> Simulation<'m> {
             ids,
             backend,
         };
+        // `initial` blocks first, then a settle, so combinational logic
+        // starts out reflecting the values they gave.
+        match &mut sim.backend {
+            Backend::Compiled(engine) => engine.run_initial(),
+            Backend::Interpreted(engine) => engine.run_initial(),
+        }
         sim.settle_combinational();
         sim
     }

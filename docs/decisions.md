@@ -2241,3 +2241,56 @@ they still build quickly.
   `engines_agree.rs` tests, each naming the first signal and cycle to
   differ -- for picorv32, `decoded_imm_j` at cycle 67 -- and two kernel
   tests).
+
+## D36 — `initial` blocks run once at time zero; an unranged parameter takes its value's width
+
+Both were found by differential tests on other people's designs
+(`ictus-cli/tests/differential_open_designs.rs`), and both were the worst
+kind of gap: no error, just a different answer.
+
+**`initial` blocks.** They were skipped without a word, so wbuart32's
+`initial r_setup = INITIAL_SETUP;` started at 0 and its first break
+lasted no time at all. Now `ictus_ir::Module::initial_processes` holds
+them, lowered with the same statement lowering as any other process, and
+creating a `Simulation` runs them all once, in source order, before the
+first settle: blocking writes land as they execute, non-blocking ones are
+queued and applied after every initial block has run (time zero's active
+region, then its NBA region). Anything that needs simulated time --
+`#delay`, `@(...)`, `$display` -- is not a v1 statement form and is
+rejected as before, now with "initial block:" in front, rather than the
+whole block vanishing.
+
+Both engines run them through the interpreter's code
+(`interpreter::run_initial`). Generating machine code for something that
+runs once would buy nothing, and one implementation can't disagree with
+itself; the compiled engine unpacks its flat array buffer for the call
+and packs it back.
+
+A variable declared with an initializer (`reg x = 0;`) is the same thing
+in another spelling, and is still rejected (`reject_variable_initializer`);
+lowering it to an initial block is a small follow-up.
+
+**Unranged parameters.** `localparam OP = 7'h13;` was 32 bits wide, so in
+SERV's `{..., OPCODE_OP}` it put 25 extra zeros into the concatenation.
+IEEE 1364-2005 12.2: a parameter with no type and no range takes the type
+and range of its final value, so it is 7. A typed one (`localparam
+integer N`) keeps `integer`'s 32, and an override -- a plain number, so an
+unsized decimal -- makes an unranged parameter 32 bits.
+
+One place Icarus differs from the standard here, by default: it sizes an
+unranged parameter's *arithmetic* value losslessly, so `localparam S =
+4'd3 + 4'd4;` is 5 bits under plain `iverilog` and 4 under
+`iverilog -gstrict-expr-width` (and under the standard's self-determined
+rule, which Ictus follows). The fixture that checks this runs Icarus with
+that flag; the open-design tests don't, and a design whose parameter
+arithmetic overflows its operands' width there would show up as a
+disagreement to investigate rather than a bug in Ictus.
+
+**Verified:** SERV's `serv_compdec` and wbuart32's `txuart` at its
+default `INITIAL_SETUP` now match Icarus cycle for cycle (both had been
+`#[ignore]`d naming these bugs). New fixtures `initial_test.v` and
+`unranged_param_test.v` (`differential_initial_and_unranged_param.rs`)
+check, on both engines, an initial `<=` reading a value written after it,
+an unrolled loop filling an array, a continuous assign reading an
+initialised register before any edge, and unranged parameters of 7, 4, 1
+and 32 bits inside concatenations.

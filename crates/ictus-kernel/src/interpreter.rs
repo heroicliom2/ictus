@@ -54,6 +54,10 @@ impl<'m> Interpreter<'m> {
         self.arrays[id].get(index).copied()
     }
 
+    pub(crate) fn run_initial(&mut self) {
+        run_initial(self.module, &mut self.values, &mut self.arrays);
+    }
+
     /// Evaluates one rising edge on every clocked process in the module.
     pub(crate) fn tick(&mut self) {
         self.settle_combinational();
@@ -177,6 +181,24 @@ impl<'m> Interpreter<'m> {
             updates.is_empty(),
             "a combinational process queued a deferred write"
         );
+    }
+}
+
+/// Runs every `initial` block once, in source order: blocking writes as
+/// they execute, then every queued non-blocking write -- time zero's
+/// active region, then its NBA region (see `ictus_ir::InitialProcess`).
+///
+/// A free function over the state rather than a method, so the compiled
+/// engine runs initial blocks through this too instead of generating code
+/// for something that runs once: there is nothing to win by compiling it,
+/// and one definition can't disagree with itself.
+pub(crate) fn run_initial(module: &Module, values: &mut [u64], arrays: &mut [Vec<u64>]) {
+    let mut updates = Vec::new();
+    for process in &module.initial_processes {
+        eval_stmts(&process.body, module, values, arrays, &mut updates);
+    }
+    for update in updates {
+        apply_write(module, values, arrays, update);
     }
 }
 

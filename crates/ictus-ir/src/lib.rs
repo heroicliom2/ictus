@@ -452,6 +452,22 @@ pub struct Assign {
     pub value: Expr,
 }
 
+/// An `initial` block -- runs exactly once, before the first clock edge.
+///
+/// Its body is the same `Stmt` list any other process has. Every initial
+/// block runs, in source order, when a simulation is created: blocking
+/// writes land as they execute, non-blocking ones are queued and applied
+/// once all of them have run, and only then is combinational logic
+/// settled -- Verilog's time-zero active region followed by its NBA
+/// region. There is no delay or event control in v1's statement forms
+/// (`#10`, `@(...)`, `wait`), so an initial block can't do anything that
+/// needs simulated time to pass; the frontend rejects those rather than
+/// running the block as though they weren't there.
+#[derive(Debug, Clone)]
+pub struct InitialProcess {
+    pub body: Vec<Stmt>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Module {
     pub name: String,
@@ -459,6 +475,7 @@ pub struct Module {
     pub clocked_processes: Vec<ClockedProcess>,
     pub comb_processes: Vec<CombProcess>,
     pub assigns: Vec<Assign>,
+    pub initial_processes: Vec<InitialProcess>,
 }
 
 impl Module {
