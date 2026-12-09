@@ -1,3 +1,12 @@
 [submodule "bench/designs/picorv32"]
 	path = bench/designs/picorv32
 	url = https://github.com/YosysHQ/picorv32.git
+[submodule "bench/designs/wbuart32"]
+	path = bench/designs/wbuart32
+	url = https://github.com/ZipCPU/wbuart32.git
+[submodule "bench/designs/serv"]
+	path = bench/designs/serv
+	url = https://github.com/olofk/serv.git
+[submodule "bench/designs/swapforth"]
+	path = bench/designs/swapforth
+	url = https://github.com/jamesbowman/swapforth.git
